@@ -78,9 +78,9 @@ async function bootstrap(): Promise<void> {
     },
   });
 
-  await app.listen(port);
+  await app.listen(port, '0.0.0.0');
   logger.log(
-    `ReMarket Backend running on http://localhost:${port}/${apiPrefix}`,
+    `ReMarket Backend running on http://localhost:${port}/${apiPrefix} (LAN: http://0.0.0.0:${port}/${apiPrefix})`,
   );
   logger.log(
     `Swagger OpenAPI Docs available at http://localhost:${port}/api/docs`,

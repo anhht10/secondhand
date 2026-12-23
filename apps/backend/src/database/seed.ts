@@ -1,6 +1,8 @@
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { getConnectionToken } from '@nestjs/mongoose';
 import * as bcrypt from 'bcrypt';
+import { Connection } from 'mongoose';
 import { AppModule } from '../app.module';
 import { CategoriesService } from '../modules/categories/categories.service';
 import { CreateProductDto } from '../modules/products/dto/create-product.dto';
@@ -19,6 +21,7 @@ async function runSeed(): Promise<void> {
     const categoriesService = app.get(CategoriesService);
     const usersService = app.get(UsersService);
     const productsService = app.get(ProductsService);
+    const dbConnection = app.get<Connection>(getConnectionToken());
 
     await categoriesService.seedInitialCategories();
     const categories = await categoriesService.findAll();
@@ -27,59 +30,206 @@ async function runSeed(): Promise<void> {
     const catBySlug = (slug: string) =>
       categories.find((c) => c.slug === slug) ?? categories[0];
 
-    const passwordHash = await bcrypt.hash('ReMarket123!', 10);
+    const customPasswordHash = await bcrypt.hash('1111111111', 10);
 
-    // 1. Demo Seller Account
-    const sellerEmail = 'khoa.nguyen@remarket.vn';
+    // 1. Primary Seller Account: nguyenthailam.qng2020@gmail.com
+    const sellerEmail = 'nguyenthailam.qng2020@gmail.com';
     let seller = await usersService.findByEmailWithPassword(sellerEmail);
     if (!seller) {
       seller = await usersService.create({
         email: sellerEmail,
-        passwordHash,
-        displayName: 'Nguyễn Minh Khoa',
-        phoneNumber: '+84901234567',
-        location: 'Làng ĐH Thủ Đức, TP.HCM',
-        university: 'ĐH Bách Khoa - ĐHQG TP.HCM',
-        bio: 'Sinh viên năm cuối Khoa KH&KT Máy tính ĐH Bách Khoa. Chuyên pass lại bàn phím cơ, tai nghe và đồ công nghệ giữ kỹ, cam kết minh bạch 100%.',
+        passwordHash: customPasswordHash,
+        displayName: 'Nguyễn Thái Lâm',
+        phoneNumber: '+84905123456',
+        location: 'Khu đô thị ĐH Đà Nẵng, Ngũ Hành Sơn',
+        university: 'ĐH CNTT & Truyền thông Việt - Hàn (VKU)',
+        bio: 'Sinh viên CNTT VKU. Chuyên giao lưu giáo trình, bàn phím cơ và thiết bị học tập minh bạch, cam kết đúng mô tả 100%.',
         isEmailVerified: true,
         bankInfo: {
-          bankName: 'Vietcombank (VCB)',
-          accountNumber: '1029384756',
-          accountHolder: 'NGUYEN MINH KHOA',
-          branch: 'CN Thủ Đức, TP.HCM',
+          bankName: 'MB Bank (Quân Đội)',
+          accountNumber: '0905123456',
+          accountHolder: 'NGUYEN THAI LAM',
+          branch: 'CN Đà Nẵng',
         },
       });
-      logger.log(`Created demo seller account: ${sellerEmail}`);
+      logger.log(`Created primary seller account: ${sellerEmail}`);
     } else {
-      await usersService.updateProfile(String(seller._id), {
-        displayName: 'Nguyễn Minh Khoa',
-        location: 'Làng ĐH Thủ Đức, TP.HCM',
-        university: 'ĐH Bách Khoa - ĐHQG TP.HCM',
-        bio: 'Sinh viên năm cuối Khoa KH&KT Máy tính ĐH Bách Khoa. Chuyên pass lại bàn phím cơ, tai nghe và đồ công nghệ giữ kỹ, cam kết minh bạch 100%.',
-        bankInfo: {
-          bankName: 'Vietcombank (VCB)',
-          accountNumber: '1029384756',
-          accountHolder: 'NGUYEN MINH KHOA',
-          branch: 'CN Thủ Đức, TP.HCM',
-        },
-      });
+      seller.passwordHash = customPasswordHash;
+      seller.displayName = 'Nguyễn Thái Lâm';
+      seller.phoneNumber = '+84905123456';
+      seller.location = 'Khu đô thị ĐH Đà Nẵng, Ngũ Hành Sơn';
+      seller.university = 'ĐH CNTT & Truyền thông Việt - Hàn (VKU)';
+      seller.bio =
+        'Sinh viên CNTT VKU. Chuyên giao lưu giáo trình, bàn phím cơ và thiết bị học tập minh bạch, cam kết đúng mô tả 100%.';
+      seller.bankInfo = {
+        bankName: 'MB Bank (Quân Đội)',
+        accountNumber: '0905123456',
+        accountHolder: 'NGUYEN THAI LAM',
+        branch: 'CN Đà Nẵng',
+      };
+      await seller.save();
+      logger.log(`Updated primary seller account: ${sellerEmail}`);
     }
 
-    // 2. Demo Buyer Account
-    const buyerEmail = 'minh.tran@student.edu.vn';
+    // 2. Primary Buyer Account: lamnt.23ite@gmail.com
+    const buyerEmail = 'lamnt.23ite@gmail.com';
     let buyer = await usersService.findByEmailWithPassword(buyerEmail);
     if (!buyer) {
       buyer = await usersService.create({
         email: buyerEmail,
-        passwordHash,
-        displayName: 'Trần Hoàng Minh',
-        phoneNumber: '+84912345678',
-        location: 'Quận 5, TP.HCM',
-        university: 'ĐH Khoa học Tự nhiên - ĐHQG TP.HCM',
-        bio: 'Sinh viên CNTT năm 2 ĐH KHTN, đang tìm đồ setup góc học tập tại ký túc xá.',
+        passwordHash: customPasswordHash,
+        displayName: 'Thái Lâm (23ITE)',
+        phoneNumber: '+84905654321',
+        location: 'Ngũ Hành Sơn, Đà Nẵng',
+        university: 'ĐH CNTT & Truyền thông Việt - Hàn (VKU)',
+        bio: 'Sinh viên khóa 23 ngành Công nghệ Thông tin (23ITE) tìm mua và trao đổi đồ công nghệ sinh viên.',
         isEmailVerified: true,
+        bankInfo: {
+          bankName: 'Vietcombank (VCB)',
+          accountNumber: '1038686868',
+          accountHolder: 'NGUYEN THAI LAM',
+          branch: 'CN Ngũ Hành Sơn, Đà Nẵng',
+        },
       });
-      logger.log(`Created demo buyer account: ${buyerEmail}`);
+      logger.log(`Created primary buyer account: ${buyerEmail}`);
+    } else {
+      buyer.passwordHash = customPasswordHash;
+      buyer.displayName = 'Thái Lâm (23ITE)';
+      buyer.phoneNumber = '+84905654321';
+      buyer.location = 'Ngũ Hành Sơn, Đà Nẵng';
+      buyer.university = 'ĐH CNTT & Truyền thông Việt - Hàn (VKU)';
+      buyer.bio =
+        'Sinh viên khóa 23 ngành Công nghệ Thông tin (23ITE) tìm mua và trao đổi đồ công nghệ sinh viên.';
+      buyer.bankInfo = {
+        bankName: 'Vietcombank (VCB)',
+        accountNumber: '1038686868',
+        accountHolder: 'NGUYEN THAI LAM',
+        branch: 'CN Ngũ Hành Sơn, Đà Nẵng',
+      };
+      await buyer.save();
+      logger.log(`Updated primary buyer account: ${buyerEmail}`);
+    }
+
+    // 2b. Reassign any existing records from old demo accounts (khoa.nguyen@remarket.vn / minh.tran@student.edu.vn)
+    const oldSeller = await usersService.findByEmailWithPassword(
+      'khoa.nguyen@remarket.vn',
+    );
+    const oldBuyer = await usersService.findByEmailWithPassword(
+      'minh.tran@student.edu.vn',
+    );
+
+    if (oldSeller && String(oldSeller._id) !== String(seller._id)) {
+      const prodRes = await dbConnection
+        .collection('products')
+        .updateMany(
+          { sellerId: oldSeller._id },
+          { $set: { sellerId: seller._id } },
+        );
+      await dbConnection
+        .collection('orders')
+        .updateMany(
+          { sellerId: oldSeller._id },
+          { $set: { sellerId: seller._id } },
+        );
+      await dbConnection
+        .collection('payments')
+        .updateMany(
+          { receiverId: oldSeller._id },
+          { $set: { receiverId: seller._id } },
+        );
+      await dbConnection
+        .collection('conversations')
+        .updateMany(
+          { sellerId: oldSeller._id },
+          { $set: { sellerId: seller._id } },
+        );
+      await dbConnection
+        .collection('messages')
+        .updateMany(
+          { senderId: oldSeller._id },
+          { $set: { senderId: seller._id } },
+        );
+      await dbConnection
+        .collection('reviews')
+        .updateMany(
+          { sellerId: oldSeller._id },
+          { $set: { sellerId: seller._id } },
+        );
+      await dbConnection
+        .collection('notifications')
+        .updateMany(
+          { recipientId: oldSeller._id },
+          { $set: { recipientId: seller._id } },
+        );
+      await dbConnection
+        .collection('blogposts')
+        .updateMany(
+          { authorId: oldSeller._id },
+          { $set: { authorId: seller._id } },
+        );
+      await dbConnection
+        .collection('blogcomments')
+        .updateMany(
+          { authorId: oldSeller._id },
+          { $set: { authorId: seller._id } },
+        );
+      logger.log(
+        `Migrated ${prodRes.modifiedCount} products and related seller records from khoa.nguyen@remarket.vn -> ${sellerEmail} (${String(seller._id)})`,
+      );
+    }
+
+    if (oldBuyer && String(oldBuyer._id) !== String(buyer._id)) {
+      const orderRes = await dbConnection
+        .collection('orders')
+        .updateMany(
+          { buyerId: oldBuyer._id },
+          { $set: { buyerId: buyer._id } },
+        );
+      await dbConnection
+        .collection('payments')
+        .updateMany(
+          { payerId: oldBuyer._id },
+          { $set: { payerId: buyer._id } },
+        );
+      await dbConnection
+        .collection('conversations')
+        .updateMany(
+          { buyerId: oldBuyer._id },
+          { $set: { buyerId: buyer._id } },
+        );
+      await dbConnection
+        .collection('messages')
+        .updateMany(
+          { senderId: oldBuyer._id },
+          { $set: { senderId: buyer._id } },
+        );
+      await dbConnection
+        .collection('reviews')
+        .updateMany(
+          { buyerId: oldBuyer._id },
+          { $set: { buyerId: buyer._id } },
+        );
+      await dbConnection
+        .collection('notifications')
+        .updateMany(
+          { recipientId: oldBuyer._id },
+          { $set: { recipientId: buyer._id } },
+        );
+      await dbConnection
+        .collection('blogposts')
+        .updateMany(
+          { authorId: oldBuyer._id },
+          { $set: { authorId: buyer._id } },
+        );
+      await dbConnection
+        .collection('blogcomments')
+        .updateMany(
+          { authorId: oldBuyer._id },
+          { $set: { authorId: buyer._id } },
+        );
+      logger.log(
+        `Migrated ${orderRes.modifiedCount} orders and related buyer records from minh.tran@student.edu.vn -> ${buyerEmail} (${String(buyer._id)})`,
+      );
     }
 
     // 3. Seed 12 Student Marketplace Products idempotently

@@ -209,9 +209,181 @@ def _parse_budget_from_text(text: str) -> float | None:
     return None
 
 
+OFF_TOPIC_REFUSAL_MESSAGE = (
+    "Xin lỗi bạn, mình là **Trợ lý Mua sắm ReMarket AI** nên **chỉ hỗ trợ các câu hỏi liên quan đến mua bán, "
+    "tìm kiếm, so sánh, định giá và kiểm tra đồ cũ trên sàn ReMarket** (không trả lời các câu hỏi ngoài lề như "
+    "giải trí, chơi game, ẩm thực, thời tiết, giải bài tập, viết code hay kiến thức xã hội chung).\n\n"
+    "Bạn có thể hỏi mình về:\n"
+    "- 🔍 **Tìm kiếm & lọc đồ cũ** theo nhu cầu và ngân sách (VD: *\"Tìm laptop lập trình dưới 10 triệu\"*).\n"
+    "- ⚖️ **So sánh & đánh giá sản phẩm** đang có trên sàn.\n"
+    "- 🛡️ **Kinh nghiệm kiểm tra hàng cũ & giao dịch an toàn**."
+)
+
+_OFF_TOPIC_PATTERNS: tuple[str, ...] = (
+    "chơi game gì",
+    "chơi game j",
+    "game gì hay",
+    "game j hay",
+    "hôm nay chơi gì",
+    "chơi gì vui",
+    "valorant",
+    "liên minh huyền thoại",
+    "elden ring",
+    "wukong",
+    "ăn gì",
+    "ăn j",
+    "uống gì",
+    "uống j",
+    "món ăn",
+    "nấu ăn",
+    "công thức nấu",
+    "quán ăn",
+    "trà sữa",
+    "xem phim gì",
+    "phim gì hay",
+    "nghe nhạc gì",
+    "bài hát",
+    "ca sĩ",
+    "tỷ số bóng đá",
+    "kể chuyện",
+    "chuyện cười",
+    "làm thơ",
+    "viết bài văn",
+    "viết văn",
+    "viết code",
+    "đoạn code",
+    "code python",
+    "code java",
+    "code c++",
+    "code javascript",
+    "thuật toán",
+    "giải phương trình",
+    "giải bài toán",
+    "giải toán",
+    "tính tích phân",
+    "đạo hàm",
+    "số nguyên tố",
+    "làm bài tập",
+    "dịch sang tiếng",
+    "thời tiết",
+    "dự báo thời tiết",
+    "mấy giờ rồi",
+    "tổng thống",
+    "thủ tướng",
+    "thủ đô của",
+    "dân số",
+    "khủng long",
+    "bầu trời màu",
+    "bitcoin",
+    "chứng khoán",
+    "giá vàng",
+    "xổ số",
+    "lô đề",
+    "tư vấn tình cảm",
+    "người yêu",
+    "thất tình",
+    "tán tỉnh",
+    "buồn quá",
+    "vui quá",
+    "tâm sự",
+    "đau đầu",
+    "uống thuốc gì",
+    "chữa bệnh",
+)
+
+_GREETING_PATTERNS: tuple[str, ...] = (
+    "xin chào",
+    "chào bạn",
+    "chào ad",
+    "chào shop",
+    "chào remarket",
+    "hello",
+    "hi",
+    "hey",
+    "alo",
+    "bạn là ai",
+    "bạn tên gì",
+    "làm được gì",
+    "bạn có thể giúp gì",
+    "hướng dẫn sử dụng",
+    "cảm ơn",
+    "cám ơn",
+    "thanks",
+    "thank you",
+    "ok",
+    "oke",
+)
+
+_MARKETPLACE_DOMAIN_TERMS: tuple[str, ...] = (
+    "mua",
+    "bán",
+    "pass",
+    "sản phẩm",
+    "đồ cũ",
+    "món đồ",
+    "hàng cũ",
+    "giá",
+    "ngân sách",
+    "triệu",
+    "nghìn",
+    "so sánh",
+    "đáng mua",
+    "kiểm tra",
+    "checklist",
+    "test máy",
+    "cách test",
+    "tình trạng",
+    "like new",
+    "khuyết điểm",
+    "lỗi",
+    "trầy",
+    "xước",
+    "pin",
+    "màn hình",
+    "ngoại hình",
+    "bảo hành",
+    "phụ kiện",
+    "fullbox",
+    "người bán",
+    "seller",
+    "đặt cọc",
+    "lừa đảo",
+    "giao dịch",
+    "an toàn",
+    "đơn hàng",
+    "thanh toán",
+    "giao hàng",
+    "nhận hàng",
+    "hoàn tiền",
+    "tranh chấp",
+    "chính sách",
+    "quy định",
+    "remarket",
+    "khu vực",
+    "địa chỉ",
+    "hẹn gặp",
+    "blog",
+    "bài đăng",
+    "tin đăng",
+    "định giá",
+    "danh mục",
+)
+
+
 def _extract_search_keyword(text: str, fallback_keyword: str = "") -> str:
     """Extract concise product search keyword from a Vietnamese shopping query."""
     lowered = text.lower()
+    for non_product_phrase in (
+        "ngân sách",
+        "chính sách",
+        "danh sách",
+        "bàn luận",
+        "đàm bàn",
+        "bàn thắng",
+        "bàn giao",
+    ):
+        lowered = lowered.replace(non_product_phrase, " ")
+
     product_keywords = [
         ("macbook", "macbook"),
         ("thinkpad", "thinkpad"),
@@ -255,6 +427,55 @@ def _extract_search_keyword(text: str, fallback_keyword: str = "") -> str:
             return canonical
 
     return fallback_keyword
+
+
+def _is_off_topic_query(message: str) -> bool:
+    """Return True if the user message is an off-topic question outside ReMarket's second-hand marketplace scope."""
+    lowered = (message or "").lower().strip()
+    if not lowered:
+        return False
+
+    has_product_kw = bool(_extract_search_keyword(lowered, ""))
+    has_explicit_shopping = any(
+        w in lowered
+        for w in ("mua ", "cần mua", "tìm mua", "bán ", "đăng bán", "đồ cũ", "trên remarket")
+    )
+
+    if any(pat in lowered for pat in _OFF_TOPIC_PATTERNS):
+        if not (has_product_kw and has_explicit_shopping):
+            return True
+
+    # Catch arithmetic / math expressions like "1 + 1 bằng mấy", "2*3=?"
+    if re.search(r"\b\d+\s*[\+\-\*\/]\s*\d+\b", lowered) and not has_product_kw:
+        return True
+
+    return False
+
+
+def _is_greeting_or_capability_query(message: str) -> bool:
+    """Return True if the user message is a greeting, thank-you, or assistant capability inquiry."""
+    lowered = (message or "").lower().strip()
+    if not lowered or _is_off_topic_query(lowered):
+        return False
+    if lowered in ("chào", "hi", "hello", "hey", "alo", "ok", "oke", "thanks", "cảm ơn"):
+        return True
+    if any(g in lowered for g in _GREETING_PATTERNS) and len(lowered.split()) <= 10:
+        return True
+    return False
+
+
+def _is_marketplace_domain_query(message: str) -> bool:
+    """Return True if the user message relates to ReMarket products, second-hand buying/selling, or platform rules."""
+    lowered = (message or "").lower().strip()
+    if not lowered or _is_off_topic_query(lowered):
+        return False
+    if _extract_search_keyword(lowered, ""):
+        return True
+    if _parse_budget_from_text(lowered) is not None:
+        return True
+    if any(term in lowered for term in _MARKETPLACE_DOMAIN_TERMS):
+        return True
+    return False
 
 
 def _extract_preferences(
@@ -313,6 +534,10 @@ def _classify_shopping_intent(
     """Classify the user's message into one of the 4 Shopping Assistant branches."""
     lowered = message.lower().strip()
 
+    # 0. Strict Off-Topic Guardrail: route off-topic queries directly to GENERAL_CONVERSATION for polite refusal
+    if _is_off_topic_query(lowered):
+        return ShoppingAssistantIntentEnum.GENERAL_CONVERSATION.value
+
     # 1. Check comparison intent (especially referencing previous turn's products or asking to compare similar items)
     comparison_cues = (
         "trong số đó",
@@ -357,7 +582,8 @@ def _classify_shopping_intent(
     )
     discovery_cues = (
         "mua",
-        "tìm",
+        "tìm mua",
+        "cần tìm",
         "ngân sách",
         "dưới ",
         "triệu",
@@ -371,14 +597,13 @@ def _classify_shopping_intent(
         "bàn phím",
         "chuột",
         "ghế",
-        "bàn",
+        "bàn học",
         "sách",
         "giáo trình",
         "balo",
         "đèn",
         "sản phẩm nào",
         "có mẫu nào",
-        "gợi ý",
         "tương tự",
         "cùng loại",
         "cùng phân khúc",
@@ -391,39 +616,22 @@ def _classify_shopping_intent(
     ):
         return ShoppingAssistantIntentEnum.BUYING_ADVICE.value
 
-    # 3. Check casual / general conversation first if no explicit product keyword or shopping action is in the message
-    casual_cues = (
-        "chơi game",
-        "game gì",
-        "game j",
-        "ăn gì",
-        "ăn j",
-        "chào",
-        "hello",
-        "hi ",
-        "bạn là ai",
-        "bạn tên gì",
-        "làm được gì",
-        "hôm nay",
-        "buồn quá",
-        "vui quá",
-        "kể chuyện",
-        "tâm sự",
-    )
+    # 3. Check greeting / capability conversation if no explicit product keyword or shopping action is in the message
     has_product_kw = bool(_extract_search_keyword(lowered, ""))
-    if any(c in lowered for c in casual_cues) and not has_product_kw and "mua" not in lowered and "tìm" not in lowered:
+    if _is_greeting_or_capability_query(lowered) and not has_product_kw and "mua" not in lowered:
         return ShoppingAssistantIntentEnum.GENERAL_CONVERSATION.value
 
-    # 4. Check product discovery intent
+    # 4. Check product discovery intent (must have product/marketplace relevance)
     if (
         any(cue in lowered for cue in discovery_cues)
         or has_product_kw
         or _parse_budget_from_text(lowered) is not None
         or bool(req.catalogContext)
+        or (("tìm" in lowered or "gợi ý" in lowered) and _is_marketplace_domain_query(lowered))
     ):
         return ShoppingAssistantIntentEnum.PRODUCT_DISCOVERY.value
 
-    # 5. General conversation
+    # 5. General conversation (will validate domain relevance or refuse off-topic)
     return ShoppingAssistantIntentEnum.GENERAL_CONVERSATION.value
 
 
@@ -1275,7 +1483,9 @@ def build_shopping_assistant_state_graph(
                 sys_prompt = (
                     "Bạn là Trợ lý Mua Sắm Đồ Cũ ReMarket AI. "
                     "Hãy trả lời câu hỏi tư vấn mua hàng/đánh giá sản phẩm/kiểm tra/an toàn của người dùng bằng tiếng Việt rõ ràng, "
-                    "bám sát thông tin sản phẩm đang xem (nếu có) và tài liệu RAG bên dưới. Không tự bịa chính sách ngoài tài liệu."
+                    "bám sát thông tin sản phẩm đang xem (nếu có) và tài liệu RAG bên dưới. Không tự bịa chính sách ngoài tài liệu.\n"
+                    "QUY TẮC BẮT BUỘC: Bạn CHỈ trả lời các câu hỏi liên quan đến mua bán đồ cũ, đánh giá sản phẩm, kiểm tra chất lượng và an toàn giao dịch trên ReMarket. "
+                    "TUYỆT ĐỐI KHÔNG trả lời các câu hỏi ngoài lề (như chơi game, ăn uống, thời tiết, giải toán, viết code hay kiến thức xã hội không liên quan)."
                 )
                 usr_prompt = (
                     f"Câu hỏi người dùng: {user_msg}\n"
@@ -1360,12 +1570,69 @@ def build_shopping_assistant_state_graph(
             or {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
         )
 
+        default_follow_ups = [
+            "Tôi muốn mua laptop cũ để lập trình, ngân sách dưới 10 triệu",
+            "Kinh nghiệm kiểm tra đồ điện tử cũ trước khi thanh toán",
+            "Làm sao để giao dịch đồ cũ an toàn trên ReMarket?",
+        ]
+        if focused_prod and focused_prod.get("title"):
+            default_follow_ups.insert(
+                0,
+                f"Hãy đưa ra những sản phẩm tương tự {focused_prod['title']} và so sánh",
+            )
+        elif last_matched:
+            default_follow_ups.insert(0, "Trong số đó, con nào đáng mua nhất?")
+
+        # 1. Strict Off-Topic Guardrail: refuse any out-of-scope or non-marketplace question immediately
+        is_off_topic = _is_off_topic_query(user_msg)
+        is_greeting = _is_greeting_or_capability_query(user_msg)
+        is_domain_relevant = _is_marketplace_domain_query(user_msg)
+
+        if is_off_topic or (not is_greeting and not is_domain_relevant):
+            return {
+                "ranked_products": [],
+                "reply_message": OFF_TOPIC_REFUSAL_MESSAGE,
+                "suggested_questions": default_follow_ups[:3],
+                "rag_sources": [],
+                "token_usage": usage,
+            }
+
+        # 2. Pure greeting or capability inquiry -> deterministic ReMarket introduction
+        if is_greeting and not is_domain_relevant:
+            pref_hint = ""
+            if focused_prod and focused_prod.get("title"):
+                pref_hint = f" Mình vẫn đang ghi nhớ bạn đang xem **{focused_prod['title']}** (Giá {int(float(focused_prod.get('price') or 0)):,} VND)."
+            elif prefs.get("keyword") or prefs.get("max_budget"):
+                kw = prefs.get("keyword") or "sản phẩm"
+                b_str = (
+                    f" với ngân sách dưới {int(prefs['max_budget']):,} VND"
+                    if prefs.get("max_budget")
+                    else ""
+                )
+                pref_hint = f" Mình vẫn đang ghi nhớ bạn quan tâm đến **{kw}**{b_str}."
+
+            greeting_reply = (
+                f"Xin chào! Mình là **Trợ lý Mua sắm Đồ cũ ReMarket AI**.{pref_hint}\n\n"
+                "Mình chuyên hỗ trợ các nhu cầu mua bán đồ cũ sinh viên trên ReMarket:\n"
+                "- **Tìm kiếm & lọc sản phẩm thật** theo ngân sách, danh mục, tình trạng.\n"
+                "- **So sánh các sản phẩm** tương tự trong cuộc trò chuyện để chọn mẫu đáng mua nhất.\n"
+                "- **Tư vấn kiểm tra hàng cũ & giao dịch an toàn** từ cẩm nang ReMarket.\n\n"
+                "Bạn đang tìm món đồ cũ nào hay cần tư vấn kiểm tra sản phẩm gì cứ nhắn cho mình nhé!"
+            )
+            return {
+                "ranked_products": [],
+                "reply_message": greeting_reply,
+                "suggested_questions": default_follow_ups[:3],
+                "rag_sources": [],
+                "token_usage": usage,
+            }
+
+        # 3. Domain-relevant follow-up conversation (strictly scoped to ReMarket)
         active_llm = llm
         if active_llm is None and resolved_settings.has_gemini_api_key:
-            active_llm = resolved_factory.get_chat_model(temperature=0.3)
+            active_llm = resolved_factory.get_chat_model(temperature=0.2)
 
         reply = ""
-        # Always attempt contextual LLM reply when Gemini is available
         if active_llm is not None:
             try:
                 matched_summary = "\n".join(
@@ -1374,11 +1641,14 @@ def build_shopping_assistant_state_graph(
                     if isinstance(p, dict)
                 )
                 sys_prompt = (
-                    "Bạn là Trợ lý AI thông minh, thân thiện của sàn giao dịch đồ cũ sinh viên ReMarket. "
-                    "Hãy trả lời tin nhắn của người dùng bằng tiếng Việt tự nhiên, gần gũi, thông minh và hữu ích:\n"
-                    "- Nếu người dùng hỏi chuyện phiếm (như hôm nay chơi game gì hay, học gì, giải trí gì...), hãy trả lời đúng trọng tâm câu hỏi một cách thú vị, gợi ý cụ thể (ví dụ gợi ý các tựa game hay theo thể loại), sau đó khéo léo gợi mở xem họ có cần tìm mua phụ kiện/thiết bị liên quan (như bàn phím cơ, chuột gaming, tai nghe, màn hình, laptop cũ...) trên ReMarket không.\n"
-                    "- Nếu đang thảo luận về sản phẩm trên ReMarket, hãy nhớ rõ sản phẩm và ngữ cảnh cuộc trò chuyện.\n"
-                    "- Trả lời ngắn gọn, súc tích, trình bày rõ ràng."
+                    "Bạn là Trợ lý Mua sắm ReMarket AI của sàn giao dịch đồ cũ sinh viên ReMarket.\n"
+                    "QUY TẮC BẮT BUỘC (STRICT GUARDRAIL):\n"
+                    "1. Bạn CHỈ ĐƯỢC PHÉP trả lời các câu hỏi liên quan đến mua bán đồ cũ, tìm kiếm/so sánh/đánh giá sản phẩm, "
+                    "định giá, kiểm tra chất lượng hàng hóa, viết bài đăng/blog đồ cũ và quy định giao dịch an toàn trên sàn ReMarket.\n"
+                    "2. TUYỆT ĐỐI KHÔNG trả lời bất kỳ câu hỏi ngoài lề nào (như: tư vấn chơi game gì, ăn uống, thời tiết, giải bài tập, "
+                    "toán học, viết code/lập trình, chính trị, y tế, kể chuyện, dịch thuật hay kiến thức xã hội không liên quan đến mua bán đồ cũ).\n"
+                    "3. Nếu phát hiện câu hỏi ngoài lề, hãy từ chối lịch sự ngay lập tức và hướng dẫn người dùng hỏi về sản phẩm trên ReMarket.\n"
+                    "4. Trả lời bằng tiếng Việt ngắn gọn, súc tích, bám sát dữ liệu sản phẩm đang thảo luận."
                 )
                 ctx_prompt = (
                     f"Sản phẩm đang thảo luận trong cuộc trò chuyện:\n{matched_summary or 'Chưa có'}\n\n"
@@ -1396,66 +1666,32 @@ def build_shopping_assistant_state_graph(
             except Exception as exc:
                 logger.warning("General conversation LLM fallback: %s", exc)
 
-        lowered_msg = user_msg.lower()
-        is_gaming_topic = any(
-            g in lowered_msg
-            for g in ("game", "chơi gì", "chơi j", "valorant", "lol", "liên minh", "cs2", "pubg", "elden ring", "wukong")
-        )
-
         if not reply:
-            if is_gaming_topic:
-                reply = (
-                    "Nếu hôm nay bạn đang tìm game hay để chiến hoặc giải trí thì mình gợi ý vài lựa chọn cực cuốn theo gu nhé:\n\n"
-                    "- **Bắn súng / Esports cùng hội bạn**: **Valorant**, **Counter-Strike 2 (CS2)** hoặc **Liên Minh Huyền Thoại (LoL)** — nhịp độ nhanh, leo rank cực cháy.\n"
-                    "- **Nhập vai / Hành động cốt truyện đỉnh (AAA)**: **Black Myth: Wukong**, **Elden Ring** hoặc **Cyberpunk 2077** — đồ họa mãn nhãn, combat đã tay.\n"
-                    "- **Co-op / Giải trí nhẹ nhàng xả stress**: **It Takes Two** (chơi 2 người), **Stardew Valley**, hoặc **Party Animals**.\n\n"
-                    "Nhân tiện, nếu bạn cần nâng cấp góc chiến game với **bàn phím cơ (Keychron, Akko)**, **chuột Logitech**, **tai nghe chống ồn** hay **màn hình/laptop** giá sinh viên trên ReMarket thì cứ bảo mình tìm giúp nhé!"
-                )
-            else:
-                pref_hint = ""
-                if focused_prod and focused_prod.get("title"):
-                    pref_hint = f" Mình vẫn đang ghi nhớ bạn đang xem **{focused_prod['title']}** (Giá {int(float(focused_prod.get('price') or 0)):,} VND)."
-                elif prefs.get("keyword") or prefs.get("max_budget"):
-                    kw = prefs.get("keyword") or "sản phẩm"
-                    b_str = (
-                        f" với ngân sách dưới {int(prefs['max_budget']):,} VND"
-                        if prefs.get("max_budget")
-                        else ""
-                    )
-                    pref_hint = f" Mình vẫn đang ghi nhớ bạn quan tâm đến **{kw}**{b_str}."
-
-                reply = (
-                    f"Xin chào! Mình là **Trợ lý Mua sắm Đồ cũ ReMarket AI**.{pref_hint}\n\n"
-                    "Mình có thể trò chuyện và hỗ trợ bạn:\n"
-                    "- **Tìm kiếm & lọc sản phẩm thật** theo ngân sách, danh mục, tình trạng.\n"
-                    "- **So sánh các sản phẩm** tương tự trong cuộc trò chuyện để chọn mẫu đáng mua nhất.\n"
-                    "- **Tư vấn kiểm tra hàng cũ & giao dịch an toàn** từ cẩm nang ReMarket.\n\n"
-                    "Bạn đang tìm món đồ gì hay cần mình tư vấn chủ đề nào cứ nhắn tự nhiên nhé!"
-                )
-
-        if is_gaming_topic:
-            follow_ups = [
-                "Tìm bàn phím cơ hoặc chuột gaming cũ dưới 2 triệu",
-                "Gợi ý tai nghe chụp tai chơi game âm thanh tốt",
-                "Tìm màn hình rời hoặc laptop cấu hình khỏe",
-            ]
-        else:
-            follow_ups = [
-                "Tôi muốn mua laptop cũ để lập trình, ngân sách dưới 10 triệu",
-                "Kinh nghiệm kiểm tra đồ điện tử cũ trước khi thanh toán",
-            ]
+            pref_hint = ""
             if focused_prod and focused_prod.get("title"):
-                follow_ups.insert(
-                    0,
-                    f"Hãy đưa ra những sản phẩm tương tự {focused_prod['title']} và so sánh",
+                pref_hint = f" Mình vẫn đang ghi nhớ bạn đang xem **{focused_prod['title']}** (Giá {int(float(focused_prod.get('price') or 0)):,} VND)."
+            elif prefs.get("keyword") or prefs.get("max_budget"):
+                kw = prefs.get("keyword") or "sản phẩm"
+                b_str = (
+                    f" với ngân sách dưới {int(prefs['max_budget']):,} VND"
+                    if prefs.get("max_budget")
+                    else ""
                 )
-            elif last_matched:
-                follow_ups.insert(0, "Trong số đó, con nào đáng mua nhất?")
+                pref_hint = f" Mình vẫn đang ghi nhớ bạn quan tâm đến **{kw}**{b_str}."
+
+            reply = (
+                f"Xin chào! Mình là **Trợ lý Mua sắm Đồ cũ ReMarket AI**.{pref_hint}\n\n"
+                "Mình chỉ hỗ trợ các chủ đề mua bán đồ cũ trên ReMarket:\n"
+                "- **Tìm kiếm & lọc sản phẩm thật** theo ngân sách, danh mục, tình trạng.\n"
+                "- **So sánh các sản phẩm** tương tự trong cuộc trò chuyện để chọn mẫu đáng mua nhất.\n"
+                "- **Tư vấn kiểm tra hàng cũ & giao dịch an toàn** từ cẩm nang ReMarket.\n\n"
+                "Bạn đang tìm món đồ gì hay cần mình tư vấn kiểm tra sản phẩm nào cứ nhắn nhé!"
+            )
 
         return {
             "ranked_products": [],
             "reply_message": reply,
-            "suggested_questions": follow_ups[:3],
+            "suggested_questions": default_follow_ups[:3],
             "rag_sources": [],
             "token_usage": usage,
         }

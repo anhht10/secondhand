@@ -958,7 +958,7 @@ class _AiBuyerChecklistSection extends ConsumerWidget {
                     padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
                     child: RmLoadingIndicator(
                       message:
-                          'Gemini AI đang phân tích sản phẩm & khuyết điểm...',
+                          'ReMarket AI đang phân tích sản phẩm & khuyết điểm...',
                     ),
                   ),
                   error: (err, _) => Column(

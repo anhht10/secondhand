@@ -191,7 +191,7 @@ class SplashScreen extends StatelessWidget {
                         children: [
                           _WelcomeFeatureChip(
                             icon: Icons.auto_awesome_rounded,
-                            label: 'Định giá Gemini AI',
+                            label: 'Định giá ReMarket AI',
                           ),
                           _WelcomeFeatureChip(
                             icon: Icons.verified_user_rounded,

@@ -253,7 +253,7 @@ void main() {
         await tester.pumpAndSettle();
 
         // 4. Redirected to HomeScreen with AI Shopping Assistant banner
-        expect(find.text('Trợ lý Mua sắm Gemini AI'), findsOneWidget);
+        expect(find.text('Trợ lý Mua sắm ReMarket AI'), findsOneWidget);
 
         // 5. Navigate to Profile tab and log out
         await tester.tap(find.text('Hồ sơ'));
@@ -344,7 +344,7 @@ void main() {
         await tester.pumpAndSettle();
 
         // Redirected to HomeScreen
-        expect(find.text('Trợ lý Mua sắm Gemini AI'), findsOneWidget);
+        expect(find.text('Trợ lý Mua sắm ReMarket AI'), findsOneWidget);
       },
     );
   });

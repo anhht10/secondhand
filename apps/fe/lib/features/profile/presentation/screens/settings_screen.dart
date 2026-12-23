@@ -80,7 +80,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const Divider(),
                 const _SettingInfoRow(
                   label: 'Kiến trúc AI',
-                  value: 'NestJS Proxy → FastAPI LangGraph + Gemini',
+                  value: 'NestJS Proxy → FastAPI LangGraph + ReMarket AI',
                 ),
               ],
             ),

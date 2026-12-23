@@ -82,7 +82,7 @@ class _AiShoppingChatScreenState extends ConsumerState<AiShoppingChatScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'Trợ lý Mua sắm Gemini AI',
+                    'Trợ lý Mua sắm ReMarket AI',
                     style: AppTypography.titleMedium,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -513,7 +513,7 @@ class _AiShoppingChatScreenState extends ConsumerState<AiShoppingChatScreen> {
                           ),
                           SizedBox(width: AppSpacing.sm),
                           Text(
-                            'Gemini AI đang tra cứu sản phẩm & kiến thức...',
+                            'ReMarket AI đang tra cứu sản phẩm & kiến thức...',
                             style: AppTypography.bodySmall,
                           ),
                         ],

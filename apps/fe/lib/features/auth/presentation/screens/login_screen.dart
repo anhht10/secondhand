@@ -50,15 +50,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         );
   }
 
-  void _fillSeededAccount({
-    required String email,
-    required String password,
-  }) {
-    _emailController.text = email;
-    _passwordController.text = password;
-    ref.read(authControllerProvider.notifier).clearError();
-  }
-
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authControllerProvider);
@@ -185,67 +176,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           ),
                         ],
                       ),
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.lg),
-
-                  // Seeded Demo Accounts Helper Card (calls real Backend API)
-                  Container(
-                    padding: const EdgeInsets.all(AppSpacing.md),
-                    decoration: AppSpacing.aiTintBoxDecoration,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            const Icon(
-                              Icons.verified_user_outlined,
-                              size: 18,
-                              color: AppColors.primaryDark,
-                            ),
-                            const SizedBox(width: AppSpacing.xs),
-                            Expanded(
-                              child: Text(
-                                'Điền nhanh tài khoản Seed (Backend thật)',
-                                style: AppTypography.bodySmall.copyWith(
-                                  color: AppColors.primaryDark,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: AppSpacing.sm),
-                        Wrap(
-                          spacing: AppSpacing.sm,
-                          runSpacing: AppSpacing.xs,
-                          children: [
-                            ActionChip(
-                              avatar: const Icon(Icons.person_outline, size: 16),
-                              label: const Text('Người bán (Nguyễn Minh Khoa)'),
-                              onPressed: authState.isSubmitting
-                                  ? null
-                                  : () => _fillSeededAccount(
-                                        email: 'khoa.nguyen@remarket.vn',
-                                        password: 'ReMarket123!',
-                                      ),
-                            ),
-                            ActionChip(
-                              avatar: const Icon(
-                                Icons.shopping_bag_outlined,
-                                size: 16,
-                              ),
-                              label: const Text('Người mua (Trần Hoàng Minh)'),
-                              onPressed: authState.isSubmitting
-                                  ? null
-                                  : () => _fillSeededAccount(
-                                        email: 'minh.tran@student.edu.vn',
-                                        password: 'ReMarket123!',
-                                      ),
-                            ),
-                          ],
-                        ),
-                      ],
                     ),
                   ),
                   const SizedBox(height: AppSpacing.lg),
