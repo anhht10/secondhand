@@ -15,6 +15,7 @@ class LocalPreferences {
 
   static const String _cachedProductsKey = 'remarket_cached_products_v1';
   static const String _cachedCategoriesKey = 'remarket_cached_categories_v1';
+  static const String _cachedEmbeddingsKey = 'remarket_cached_embeddings_v1';
 
   // ---------------------------------------------------------------------------
   // 1. User Profile Snapshot
@@ -171,6 +172,50 @@ class LocalPreferences {
   Future<void> clearAllCaches() async {
     await _prefs.remove(_cachedProductsKey);
     await _prefs.remove(_cachedCategoriesKey);
+    await _prefs.remove(_cachedEmbeddingsKey);
     await _prefs.remove(AppConstants.lastListingDraftJsonKey);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 6. Cached Visual Search Product Embeddings (Offline Cosine Similarity)
+  // ---------------------------------------------------------------------------
+
+  Future<void> saveCachedProductEmbeddings(
+    Map<String, List<double>> embeddings,
+  ) async {
+    if (embeddings.isEmpty) return;
+    final existing = readCachedProductEmbeddings();
+    final merged = <String, List<double>>{...existing, ...embeddings};
+    // Keep at most 40 product embeddings locally (~200KB JSON)
+    final trimmedKeys = merged.keys.take(40).toList(growable: false);
+    final payload = <String, List<double>>{
+      for (final k in trimmedKeys) k: merged[k]!,
+    };
+    await _prefs.setString(_cachedEmbeddingsKey, jsonEncode(payload));
+  }
+
+  Map<String, List<double>> readCachedProductEmbeddings() {
+    final raw = _prefs.getString(_cachedEmbeddingsKey);
+    if (raw == null || raw.trim().isEmpty) {
+      return const <String, List<double>>{};
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        final result = <String, List<double>>{};
+        decoded.forEach((key, value) {
+          if (value is List) {
+            result[key] = value
+                .whereType<num>()
+                .map((n) => n.toDouble())
+                .toList(growable: false);
+          }
+        });
+        return result;
+      }
+    } catch (_) {
+      // Ignore corrupted cache
+    }
+    return const <String, List<double>>{};
   }
 }

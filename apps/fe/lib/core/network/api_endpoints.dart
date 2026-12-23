@@ -49,6 +49,7 @@ abstract final class ApiEndpoints {
   static const String aiEstimatePrice = '/ai/estimate-price';
   static const String aiBuyerChecklist = '/ai/buyer-checklist';
   static const String aiChat = '/ai/chat';
+  static const String aiVisualSearch = '/ai/visual-search';
   static String aiConversationById(String conversationId) =>
       '/ai/conversations/$conversationId';
 

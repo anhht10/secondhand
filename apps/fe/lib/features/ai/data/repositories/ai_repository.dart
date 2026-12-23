@@ -87,4 +87,18 @@ class AiRepository {
   Future<NetworkResult<void>> deleteConversation(String conversationId) {
     return remoteDataSource.deleteConversation(conversationId);
   }
+
+  Future<NetworkResult<VisualSearchRemoteResponse>> matchVisualSimilarity({
+    required List<double> embedding,
+    List<String> keywords = const <String>[],
+    int topK = 12,
+    double minSimilarity = 0.15,
+  }) {
+    return remoteDataSource.matchVisualSimilarity(
+      embedding: embedding,
+      keywords: keywords,
+      topK: topK,
+      minSimilarity: minSimilarity,
+    );
+  }
 }

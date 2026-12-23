@@ -257,7 +257,7 @@ class _CreateBlogPostScreenState extends ConsumerState<CreateBlogPostScreen> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'Trợ lý Gemini AI viết nháp bài Blog tự động',
+                          'Trợ lý ReMarket AI viết nháp bài Blog tự động',
                           style: AppTypography.titleMedium.copyWith(
                             color: AppColors.primaryDark,
                             fontWeight: FontWeight.w800,

@@ -67,7 +67,7 @@ class HomePlaceholderScreen extends ConsumerWidget {
                         const SizedBox(height: AppSpacing.xs),
                         Text(
                           user?.location ??
-                              'Sàn giao dịch đồ cũ sinh viên minh bạch hỗ trợ bởi Gemini AI.',
+                              'Sàn giao dịch đồ cũ sinh viên minh bạch hỗ trợ bởi ReMarket AI.',
                           style: AppTypography.bodyMedium.copyWith(
                             color: Colors.white.withValues(alpha: 0.9),
                           ),

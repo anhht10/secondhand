@@ -143,7 +143,7 @@ class _MainShellScaffoldState extends ConsumerState<MainShellScaffold> {
                   },
                   onTap: () => context.push(RouteNames.aiChatPath),
                   child: Tooltip(
-                    message: 'Trợ lý Mua sắm Gemini AI (Kéo để di chuyển)',
+                    message: 'Trợ lý Mua sắm ReMarket AI (Kéo để di chuyển)',
                     child: Container(
                       width: bubbleSize,
                       height: bubbleSize,

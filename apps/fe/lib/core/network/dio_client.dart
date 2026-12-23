@@ -36,6 +36,7 @@ class ApiClient {
 
     _dio = dioOverride ?? Dio(baseOptions);
     _refreshDio = refreshDioOverride ?? Dio(baseOptions);
+    _allowHostFallback = dioOverride == null && !kIsWeb;
 
     _dio.interceptors.addAll([
       AuthInterceptor(
@@ -53,6 +54,7 @@ class ApiClient {
   SessionExpiredCallback? onSessionExpired;
   late final Dio _dio;
   late final Dio _refreshDio;
+  late final bool _allowHostFallback;
 
   Dio get rawDio => _dio;
   AppConfig get config => _config;
@@ -238,6 +240,24 @@ class ApiClient {
 
       return NetworkSuccess<T>(data: parser(body));
     } on DioException catch (dioError) {
+      if (_shouldAttemptAndroidFallback(dioError)) {
+        final switched = await _trySwitchToReachableAndroidHost();
+        if (switched) {
+          try {
+            final retryResponse = await call();
+            final retryBody = retryResponse.data;
+            if (retryBody is Map<String, dynamic> &&
+                retryBody['success'] != false) {
+              final rawData = retryBody.containsKey('data')
+                  ? retryBody['data']
+                  : retryBody;
+              return NetworkSuccess<T>(data: parser(rawData));
+            }
+          } catch (_) {
+            // Fall through to original error handler
+          }
+        }
+      }
       return NetworkFailure<T>(ApiException.fromDioException(dioError));
     } on ApiException catch (apiError) {
       return NetworkFailure<T>(apiError);
@@ -250,5 +270,41 @@ class ApiClient {
         ),
       );
     }
+  }
+
+  bool _shouldAttemptAndroidFallback(DioException error) {
+    if (!_allowHostFallback || defaultTargetPlatform != TargetPlatform.android) {
+      return false;
+    }
+    return error.type == DioExceptionType.connectionError ||
+        error.type == DioExceptionType.connectionTimeout;
+  }
+
+  Future<bool> _trySwitchToReachableAndroidHost() async {
+    final currentBase = _dio.options.baseUrl;
+    for (final candidate in AppConfig.androidCandidateBaseUrls) {
+      if (candidate == currentBase) continue;
+      final probeDio = Dio(
+        BaseOptions(
+          baseUrl: candidate,
+          connectTimeout: const Duration(milliseconds: 2200),
+          receiveTimeout: const Duration(milliseconds: 2200),
+        ),
+      );
+      try {
+        final res = await probeDio.get<dynamic>('/health');
+        if (res.statusCode == 200) {
+          _dio.options.baseUrl = candidate;
+          _refreshDio.options.baseUrl = candidate;
+          AppConfig.setRuntimeActiveBaseUrl(candidate);
+          return true;
+        }
+      } catch (_) {
+        // Try next candidate
+      } finally {
+        probeDio.close();
+      }
+    }
+    return false;
   }
 }

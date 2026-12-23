@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -12,6 +13,8 @@ import '../../../../core/utils/formatters.dart';
 import '../../../../core/utils/realtime_poller.dart';
 import '../../../../core/widgets/rm_error_state.dart';
 import '../../../../core/widgets/rm_loading_indicator.dart';
+import '../../../ai/on_device/on_device_ai_providers.dart';
+import '../../../ai/on_device/scam_guard_tokenizer.dart';
 import '../../../auth/presentation/controllers/auth_controller.dart';
 import '../../../orders/presentation/providers/order_providers.dart';
 import '../../../products/data/models/product_model.dart';
@@ -41,6 +44,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   ConversationModel? _conversation;
   List<MessageModel> _messages = const <MessageModel>[];
+  Map<String, ScamGuardAnalysis> _scamAnalysisByMsgId =
+      const <String, ScamGuardAnalysis>{};
   bool _isLoading = true;
   bool _isSending = false;
   String? _errorMessage;
@@ -114,6 +119,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 (_messages.isEmpty || sorted.last.id != _messages.last.id));
         _messages = sorted;
         _markUnreadIncomingAsRead(sorted);
+        unawaited(_scanMessagesOnDevice(sorted));
       },
       failure: (err) {
         if (!silent) {
@@ -165,9 +171,109 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
   }
 
+  Future<void> _scanMessagesOnDevice(List<MessageModel> messages) async {
+    final guard = ref.read(scamGuardServiceProvider);
+    final updated = <String, ScamGuardAnalysis>{..._scamAnalysisByMsgId};
+    var changed = false;
+
+    for (final msg in messages) {
+      if (msg.messageType == MessageType.order ||
+          msg.messageType == MessageType.system) {
+        continue;
+      }
+      final key = msg.id.isNotEmpty ? msg.id : msg.content;
+      if (updated.containsKey(key)) continue;
+
+      final result = await guard.analyzeMessage(msg.content);
+      updated[key] = result;
+      changed = true;
+    }
+
+    if (changed && mounted) {
+      setState(() {
+        _scamAnalysisByMsgId = updated;
+      });
+    }
+  }
+
+  Future<bool> _confirmRiskyOutgoingMessage(
+    ScamGuardAnalysis analysis,
+  ) async {
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(
+          Icons.gpp_maybe_rounded,
+          color: AppColors.error,
+          size: 32,
+        ),
+        title: const Text('Cảnh báo Anti-Scam On-Device'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Tin nhắn bạn sắp gửi có dấu hiệu rủi ro giao dịch (${analysis.riskPercent}% • quét trong ${analysis.inferenceTimeMs} ms trên thiết bị):',
+              style: AppTypography.bodyMedium,
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            for (final reason in analysis.reasons)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('• ', style: TextStyle(color: AppColors.error)),
+                    Expanded(
+                      child: Text(
+                        reason,
+                        style: AppTypography.bodySmall.copyWith(
+                          color: AppColors.errorText,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              'Khuyến nghị: Chỉ thanh toán qua đơn hàng ReMarket và không chia sẻ mã OTP hoặc chuyển cọc ngoài sàn.',
+              style: AppTypography.bodySmall.copyWith(
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Chỉnh sửa lại'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.error),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Vẫn gửi'),
+          ),
+        ],
+      ),
+    );
+    return proceed ?? false;
+  }
+
   Future<void> _sendMessage([String? presetText]) async {
     final content = (presetText ?? _messageController.text).trim();
     if (content.isEmpty || _isSending) return;
+
+    final outgoingAnalysis =
+        await ref.read(scamGuardServiceProvider).analyzeMessage(content);
+    if (!mounted) return;
+
+    if (outgoingAnalysis.isScamRisk) {
+      final shouldProceed =
+          await _confirmRiskyOutgoingMessage(outgoingAnalysis);
+      if (!shouldProceed || !mounted) return;
+    }
 
     if (presetText == null) {
       _messageController.clear();
@@ -188,8 +294,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
     result.when(
       success: (newMsg, _, _) {
+        final msgKey = newMsg.id.isNotEmpty ? newMsg.id : newMsg.content;
         setState(() {
           _messages = <MessageModel>[..._messages, newMsg];
+          _scamAnalysisByMsgId = <String, ScamGuardAnalysis>{
+            ..._scamAnalysisByMsgId,
+            msgKey: outgoingAnalysis,
+          };
         });
         ref
             .read(conversationsControllerProvider.notifier)
@@ -416,6 +527,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         ),
                       ),
 
+                    // 1c. On-Device Anti-Scam Chat Guard Banner
+                    _buildAntiScamBanner(),
+
                     if (_errorMessage != null)
                       Padding(
                         padding: const EdgeInsets.all(AppSpacing.sm),
@@ -536,6 +650,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                     );
                                   }
 
+                                  final msgKey =
+                                      msg.id.isNotEmpty ? msg.id : msg.content;
+                                  final scamAnalysis =
+                                      _scamAnalysisByMsgId[msgKey];
+                                  final isFlaggedScam =
+                                      scamAnalysis?.isScamRisk == true;
+
                                   return Padding(
                                     padding: const EdgeInsets.only(
                                       bottom: AppSpacing.sm,
@@ -548,64 +669,158 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                         constraints: const BoxConstraints(
                                           maxWidth: 310,
                                         ),
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: AppSpacing.md,
-                                            vertical: AppSpacing.sm + 2,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: isMe
-                                                ? AppColors.primary
-                                                : AppColors.surface,
-                                            borderRadius: BorderRadius.only(
-                                              topLeft: const Radius.circular(
-                                                AppSpacing.radiusLg,
+                                        child: Column(
+                                          crossAxisAlignment: isMe
+                                              ? CrossAxisAlignment.end
+                                              : CrossAxisAlignment.start,
+                                          children: [
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: AppSpacing.md,
+                                                vertical: AppSpacing.sm + 2,
                                               ),
-                                              topRight: const Radius.circular(
-                                                AppSpacing.radiusLg,
+                                              decoration: BoxDecoration(
+                                                color: isMe
+                                                    ? AppColors.primary
+                                                    : AppColors.surface,
+                                                borderRadius: BorderRadius.only(
+                                                  topLeft:
+                                                      const Radius.circular(
+                                                    AppSpacing.radiusLg,
+                                                  ),
+                                                  topRight:
+                                                      const Radius.circular(
+                                                    AppSpacing.radiusLg,
+                                                  ),
+                                                  bottomLeft: Radius.circular(
+                                                    isMe
+                                                        ? AppSpacing.radiusLg
+                                                        : 4,
+                                                  ),
+                                                  bottomRight: Radius.circular(
+                                                    isMe
+                                                        ? 4
+                                                        : AppSpacing.radiusLg,
+                                                  ),
+                                                ),
+                                                border: isFlaggedScam
+                                                    ? Border.all(
+                                                        color: AppColors.error,
+                                                        width: 1.4,
+                                                      )
+                                                    : (isMe
+                                                        ? null
+                                                        : Border.all(
+                                                            color: AppColors
+                                                                .border,
+                                                          )),
                                               ),
-                                              bottomLeft: Radius.circular(
-                                                isMe ? AppSpacing.radiusLg : 4,
-                                              ),
-                                              bottomRight: Radius.circular(
-                                                isMe ? 4 : AppSpacing.radiusLg,
+                                              child: Column(
+                                                crossAxisAlignment: isMe
+                                                    ? CrossAxisAlignment.end
+                                                    : CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    msg.content,
+                                                    style: AppTypography
+                                                        .bodyMedium
+                                                        .copyWith(
+                                                      color: isMe
+                                                          ? Colors.white
+                                                          : AppColors
+                                                              .textPrimary,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(height: 3),
+                                                  Text(
+                                                    '${AppFormatters.formatRelativeDate(msg.createdAt)}${isMe ? (msg.isRead ? " • Đã xem" : " • Đã gửi") : ""}',
+                                                    style: AppTypography
+                                                        .bodySmall
+                                                        .copyWith(
+                                                      fontSize: 10,
+                                                      color: isMe
+                                                          ? Colors.white
+                                                              .withValues(
+                                                              alpha: 0.8,
+                                                            )
+                                                          : AppColors.textMuted,
+                                                    ),
+                                                  ),
+                                                ],
                                               ),
                                             ),
-                                            border: isMe
-                                                ? null
-                                                : Border.all(
-                                                    color: AppColors.border,
+                                            if (isFlaggedScam &&
+                                                scamAnalysis != null)
+                                              Container(
+                                                margin: const EdgeInsets.only(
+                                                  top: 4,
+                                                ),
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 10,
+                                                  vertical: 6,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: scamAnalysis
+                                                              .riskLevel ==
+                                                          ScamRiskLevel.highRisk
+                                                      ? AppColors.errorBg
+                                                      : AppColors.warningBg,
+                                                  borderRadius:
+                                                      AppSpacing.borderRadiusSm,
+                                                  border: Border.all(
+                                                    color: scamAnalysis
+                                                                .riskLevel ==
+                                                            ScamRiskLevel
+                                                                .highRisk
+                                                        ? AppColors.errorBorder
+                                                        : AppColors
+                                                            .warningBorder,
                                                   ),
-                                          ),
-                                          child: Column(
-                                            crossAxisAlignment: isMe
-                                                ? CrossAxisAlignment.end
-                                                : CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                msg.content,
-                                                style: AppTypography.bodyMedium
-                                                    .copyWith(
-                                                  color: isMe
-                                                      ? Colors.white
-                                                      : AppColors.textPrimary,
+                                                ),
+                                                child: Row(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Icon(
+                                                      Icons.gpp_maybe_rounded,
+                                                      size: 14,
+                                                      color: scamAnalysis
+                                                                  .riskLevel ==
+                                                              ScamRiskLevel
+                                                                  .highRisk
+                                                          ? AppColors.error
+                                                          : AppColors
+                                                              .warningText,
+                                                    ),
+                                                    const SizedBox(width: 5),
+                                                    Flexible(
+                                                      child: Text(
+                                                        'Cảnh báo Anti-Scam (${scamAnalysis.riskPercent}% • ${scamAnalysis.inferenceTimeMs}ms): ${scamAnalysis.reasons.first}',
+                                                        style: AppTypography
+                                                            .bodySmall
+                                                            .copyWith(
+                                                          fontSize: 11,
+                                                          fontWeight:
+                                                              FontWeight.w700,
+                                                          color: scamAnalysis
+                                                                      .riskLevel ==
+                                                                  ScamRiskLevel
+                                                                      .highRisk
+                                                              ? AppColors
+                                                                  .errorText
+                                                              : AppColors
+                                                                  .warningText,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ],
                                                 ),
                                               ),
-                                              const SizedBox(height: 3),
-                                              Text(
-                                                '${AppFormatters.formatRelativeDate(msg.createdAt)}${isMe ? (msg.isRead ? " • Đã xem" : " • Đã gửi") : ""}',
-                                                style: AppTypography.bodySmall
-                                                    .copyWith(
-                                                  fontSize: 10,
-                                                  color: isMe
-                                                      ? Colors.white.withValues(
-                                                          alpha: 0.8,
-                                                        )
-                                                      : AppColors.textMuted,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
+                                          ],
                                         ),
                                       ),
                                     ),
@@ -699,6 +914,113 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     ),
                   ],
                 ),
+    );
+  }
+
+  Widget _buildAntiScamBanner() {
+    final riskyList = _messages.where((m) {
+      final key = m.id.isNotEmpty ? m.id : m.content;
+      return _scamAnalysisByMsgId[key]?.isScamRisk == true;
+    }).toList(growable: false);
+
+    if (riskyList.isEmpty) {
+      return Container(
+        key: const Key('anti_scam_safe_banner'),
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.lg,
+          vertical: 6,
+        ),
+        decoration: const BoxDecoration(
+          color: AppColors.successBg,
+          border: Border(
+            bottom: BorderSide(color: AppColors.successBorder),
+          ),
+        ),
+        child: Row(
+          children: [
+            const Icon(
+              Icons.verified_user_outlined,
+              size: 15,
+              color: AppColors.successText,
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                kIsWeb
+                    ? 'Anti-Scam Guard (Web Fallback) đang bảo vệ cuộc trò chuyện'
+                    : 'Anti-Scam AI (.tflite) đang bảo vệ riêng tư ngay trên thiết bị',
+                style: AppTypography.bodySmall.copyWith(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.successText,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    var maxRiskPercent = 0;
+    final reasonSet = <String>{};
+    for (final msg in riskyList) {
+      final key = msg.id.isNotEmpty ? msg.id : msg.content;
+      final analysis = _scamAnalysisByMsgId[key];
+      if (analysis != null) {
+        if (analysis.riskPercent > maxRiskPercent) {
+          maxRiskPercent = analysis.riskPercent;
+        }
+        reasonSet.addAll(analysis.reasons);
+      }
+    }
+
+    return Container(
+      key: const Key('anti_scam_warning_banner'),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.lg,
+        vertical: AppSpacing.sm,
+      ),
+      decoration: const BoxDecoration(
+        color: AppColors.errorBg,
+        border: Border(
+          bottom: BorderSide(color: AppColors.errorBorder),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.gpp_maybe_rounded,
+            size: 20,
+            color: AppColors.error,
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Cảnh báo Anti-Scam On-Device: ${riskyList.length} tin nhắn rủi ro ($maxRiskPercent%)',
+                  style: AppTypography.bodySmall.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.errorText,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${reasonSet.take(2).join(' • ')}. Chỉ thanh toán qua đơn hàng ReMarket để được bảo vệ.',
+                  style: AppTypography.bodySmall.copyWith(
+                    fontSize: 11,
+                    color: AppColors.errorText,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

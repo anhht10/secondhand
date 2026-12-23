@@ -19,6 +19,7 @@ import {
   BuyerChecklistDto,
   EstimatePriceDto,
   GenerateListingDto,
+  VisualSearchDto,
 } from './dto/ai.dto';
 
 export interface ListingDescriptionSections {
@@ -704,6 +705,26 @@ export class AiService {
     }
     return this.aiHttpClient.delete<Record<string, unknown>>(
       `/ai/conversations/${encodeURIComponent(cleanedId)}`,
+      context,
+    );
+  }
+
+  /**
+   * Hybrid Visual Similarity Search (`POST /api/v1/ai/visual-search`)
+   */
+  async visualSearch(
+    dto: VisualSearchDto,
+    context?: AiRequestContext,
+  ): Promise<Record<string, unknown>> {
+    this.assertNoClientSuppliedUserId(dto);
+    return this.aiHttpClient.post<Record<string, unknown>>(
+      '/ai/visual-search/match',
+      {
+        embedding: dto.embedding,
+        keywords: dto.keywords ?? [],
+        top_k: dto.topK ?? 12,
+        min_similarity: dto.minSimilarity ?? 0.15,
+      },
       context,
     );
   }

@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -14,6 +17,8 @@ import '../../../../core/widgets/rm_error_state.dart';
 import '../../../../core/widgets/rm_loading_indicator.dart';
 import '../../../../core/widgets/rm_text_field.dart';
 import '../../../ai/data/models/ai_models.dart';
+import '../../../ai/on_device/defect_detector_models.dart';
+import '../../../ai/on_device/on_device_ai_providers.dart';
 import '../../../ai/presentation/providers/ai_providers.dart';
 import '../../../auth/presentation/controllers/auth_controller.dart';
 import '../../../categories/data/models/category_model.dart';
@@ -61,12 +66,14 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
   AiPriceEstimateModel? _priceEstimate;
 
   bool _isUploadingImages = false;
+  bool _isScanningDefects = false;
   bool _isGeneratingListing = false;
   bool _isEstimatingPrice = false;
   bool _isSubmitting = false;
   bool _isLoadingEditProduct = false;
   bool _restoredFromDraft = false;
   String? _errorMessage;
+  List<DefectScanResult> _defectScanResults = <DefectScanResult>[];
 
   @override
   void initState() {
@@ -227,8 +234,10 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
       });
 
       final uploadItems = <UploadableImageFile>[];
+      final pickedBytesList = <Uint8List>[];
       for (final file in pickedFiles.take(6 - _imageUrls.length)) {
         final bytes = await file.readAsBytes();
+        pickedBytesList.add(bytes);
         uploadItems.add(
           UploadableImageFile(
             bytes: bytes,
@@ -236,6 +245,9 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
           ),
         );
       }
+
+      // Run On-Device Defect Detection (.tflite) locally on picked photos
+      unawaited(_scanImagesForDefects(pickedBytesList, append: true));
 
       final result =
           await ref.read(productRepositoryProvider).uploadImages(uploadItems);
@@ -260,6 +272,85 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
         _errorMessage = 'Không thể mở thư viện ảnh: $e';
       });
     }
+  }
+
+  Future<void> _scanImagesForDefects(
+    List<Uint8List> imagesBytes, {
+    bool append = false,
+  }) async {
+    if (imagesBytes.isEmpty || kIsWeb) return;
+    final detector = ref.read(defectDetectorServiceProvider);
+    if (!detector.isSupported) return;
+
+    if (mounted) {
+      setState(() => _isScanningDefects = true);
+    }
+    final scanned = <DefectScanResult>[];
+    for (final bytes in imagesBytes) {
+      try {
+        final res = await detector.scanImageBytes(bytes);
+        if (res.isSupportedPlatform) {
+          scanned.add(res);
+        }
+      } catch (_) {
+        // Ignore non-fatal local scan error
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _isScanningDefects = false;
+      _defectScanResults = append
+          ? <DefectScanResult>[..._defectScanResults, ...scanned]
+          : scanned;
+    });
+  }
+
+  Future<void> _pickSinglePhotoForDefectScan() async {
+    if (_isScanningDefects) return;
+    if (kIsWeb) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Soi lỗi ngoại hình On-Device (.tflite) hỗ trợ trên ứng dụng Android/iOS.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1200,
+        imageQuality: 85,
+      );
+      if (picked == null || !mounted) return;
+      final bytes = await picked.readAsBytes();
+      await _scanImagesForDefects(<Uint8List>[bytes], append: false);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _errorMessage = 'Không thể quét ảnh lỗi: $e');
+    }
+  }
+
+  void _applyDefectScanToForm(DefectScanResult scan) {
+    final text = scan.detectedClass.suggestedDisclosureText;
+    if (text != null && text.isNotEmpty) {
+      final current = _defectController.text.trim();
+      _defectController.text = current.isEmpty
+          ? text
+          : (current.contains(text) ? current : '$current\n$text');
+    }
+    setState(() {
+      _selectedCondition = scan.detectedClass.suggestedCondition;
+    });
+    _saveLocalDraft();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Đã áp dụng kết quả soi lỗi AI vào tình trạng & khuyết điểm!'),
+      ),
+    );
   }
 
   Future<void> _runAiListingGenerator() async {
@@ -312,7 +403,7 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text(
-              '✨ Gemini AI đã tạo tiêu đề & bài đăng chuẩn 3 phần minh bạch!',
+              '✨ ReMarket AI đã tạo tiêu đề & bài đăng chuẩn 3 phần minh bạch!',
             ),
             backgroundColor: AppColors.success,
           ),
@@ -709,6 +800,38 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
                                 ),
                             ],
                           ),
+                          const SizedBox(height: AppSpacing.md),
+                          Row(
+                            children: [
+                              OutlinedButton.icon(
+                                key: const Key('scan_defect_button'),
+                                onPressed: _isScanningDefects
+                                    ? null
+                                    : _pickSinglePhotoForDefectScan,
+                                icon: _isScanningDefects
+                                    ? const SizedBox(
+                                        width: 15,
+                                        height: 15,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Icon(
+                                        Icons.biotech_outlined,
+                                        size: 18,
+                                      ),
+                                label: Text(
+                                  _isScanningDefects
+                                      ? 'Đang quét lỗi AI...'
+                                      : 'Soi lỗi bề mặt AI (.tflite)',
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (_defectScanResults.isNotEmpty) ...[
+                            const SizedBox(height: AppSpacing.sm),
+                            _buildDefectScanBanner(),
+                          ],
                         ],
                       ),
                     ),
@@ -865,7 +988,7 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
                               const SizedBox(width: AppSpacing.sm),
                               Expanded(
                                 child: Text(
-                                  'Định giá thông minh Gemini AI',
+                                  'Định giá thông minh ReMarket AI',
                                   style: AppTypography.titleMedium.copyWith(
                                     color: AppColors.primaryDark,
                                   ),
@@ -1102,6 +1225,75 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
                 ),
               ),
             ),
+    );
+  }
+
+  Widget _buildDefectScanBanner() {
+    final latestDefect = _defectScanResults.where((r) => r.hasDefect).lastOrNull;
+    final primary = latestDefect ?? _defectScanResults.last;
+    final isDefect = primary.hasDefect;
+
+    return Container(
+      key: const Key('defect_scan_result_banner'),
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: isDefect ? AppColors.warningBg : AppColors.successBg,
+        borderRadius: AppSpacing.borderRadiusMd,
+        border: Border.all(
+          color: isDefect ? AppColors.warningBorder : AppColors.successBorder,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                isDefect
+                    ? Icons.report_problem_outlined
+                    : Icons.verified_outlined,
+                size: 18,
+                color: isDefect ? AppColors.warningText : AppColors.successText,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'AI Soi lỗi bề mặt (.tflite • ${primary.inferenceTimeMs} ms): ${primary.detectedClass.labelVi} (${primary.confidencePercent}%)',
+                  style: AppTypography.bodySmall.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: isDefect
+                        ? AppColors.warningText
+                        : AppColors.successText,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (_defectScanResults.length > 1) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Đã quét ${_defectScanResults.length} ảnh: '
+              '${_defectScanResults.map((r) => '${r.detectedClass.labelVi} (${r.confidencePercent}%)').join(' • ')}',
+              style: AppTypography.bodySmall.copyWith(
+                fontSize: 11,
+                color: isDefect ? AppColors.warningText : AppColors.successText,
+              ),
+            ),
+          ],
+          if (isDefect &&
+              primary.detectedClass.suggestedDisclosureText != null) ...[
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: () => _applyDefectScanToForm(primary),
+                icon: const Icon(Icons.auto_fix_high_rounded, size: 15),
+                label: const Text('Điền vào Khuyết điểm & Độ mới'),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

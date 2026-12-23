@@ -70,6 +70,106 @@ def ensure_env_files(backend_port: int, ai_port: int) -> None:
         )
 
 
+def resolve_adb_exe() -> str | None:
+    """Tìm đường dẫn thực thi của adb.exe trên máy."""
+    adb_candidates = [
+        shutil.which("adb"),
+        os.path.expandvars(r"%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe"),
+        os.path.expandvars(r"%USERPROFILE%\AppData\Local\Android\Sdk\platform-tools\adb.exe"),
+    ]
+    return next((p for p in adb_candidates if p and Path(p).exists()), None)
+
+
+def get_connected_android_devices(adb_exe: str | None = None) -> list[str]:
+    """Trả về danh sách serial các thiết bị Android đang kết nối ở trạng thái 'device'."""
+    adb_Bin = adb_exe or resolve_adb_exe()
+    if not adb_Bin:
+        return []
+    try:
+        res = subprocess.run(
+            [adb_Bin, "devices"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=4,
+            check=False,
+        )
+        serials: list[str] = []
+        for line in (res.stdout or "").splitlines()[1:]:
+            parts = line.strip().split()
+            if len(parts) >= 2 and parts[1] == "device":
+                serials.append(parts[0])
+        return serials
+    except Exception:
+        return []
+
+
+def setup_adb_usb_reverse(backend_port: int) -> None:
+    """Tự động kiểm tra `adb devices` và chạy `adb reverse tcp:3000 tcp:3000` cho mọi máy Android đang cắm cáp."""
+    adb_exe = resolve_adb_exe()
+    if not adb_exe:
+        return
+    devices = get_connected_android_devices(adb_exe)
+    if not devices:
+        print(
+            f"{YELLOW}[ADB USB]{RESET} Chưa phát hiện điện thoại Android nào qua cáp USB "
+            f"(hãy bật 'Gỡ lỗi USB / USB Debugging' trên điện thoại — hệ thống sẽ tự động kết nối ngay khi bạn cắm cáp)."
+        )
+        return
+    for serial in devices:
+        try:
+            res = subprocess.run(
+                [adb_exe, "-s", serial, "reverse", f"tcp:{backend_port}", f"tcp:{backend_port}"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=4,
+                check=False,
+            )
+            if res.returncode == 0:
+                print(
+                    f"{GREEN}[ADB USB]{RESET} Đã nhận diện máy thật ({serial}) & tự động nối cáp: "
+                    f"adb reverse tcp:{backend_port} tcp:{backend_port}"
+                )
+        except Exception:
+            pass
+
+
+def start_adb_auto_reverse_watcher(backend_port: int) -> None:
+    """Luồng chạy ngầm tự động phát hiện khi người dùng cắm cáp USB muộn và tự chạy `adb reverse`."""
+    adb_exe = resolve_adb_exe()
+    if not adb_exe:
+        return
+
+    def _watcher() -> None:
+        known_serials: set[str] = set(get_connected_android_devices(adb_exe))
+        while True:
+            time.sleep(4.0)
+            current_serials = set(get_connected_android_devices(adb_exe))
+            newly_connected = current_serials - known_serials
+            for serial in newly_connected:
+                try:
+                    res = subprocess.run(
+                        [adb_exe, "-s", serial, "reverse", f"tcp:{backend_port}", f"tcp:{backend_port}"],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                        timeout=4,
+                        check=False,
+                    )
+                    if res.returncode == 0:
+                        print(
+                            f"\n{GREEN}[ADB USB]{RESET} Phát hiện điện thoại mới cắm cáp ({serial}) "
+                            f"➜ Đã tự động chạy: adb reverse tcp:{backend_port} tcp:{backend_port}\n",
+                            flush=True,
+                        )
+                except Exception:
+                    pass
+            known_serials = current_serials
+
+    threading.Thread(target=_watcher, daemon=True).start()
+
+
 def resolve_ai_python() -> str:
     """Ưu tiên dùng Python có cài sẵn uvicorn/fastapi/langgraph (ví dụ .venv hoặc Python311)."""
     candidates = [
@@ -149,7 +249,7 @@ def launch_in_separate_windows(
     ai_cmd = (
         f"$Host.UI.RawUI.WindowTitle = 'ReMarket - AI Service (:{ai_port})'; "
         f"cd '{AI_DIR}'; "
-        f"& '{ai_python}' -m uvicorn app.main:app --host 0.0.0.0 --port {ai_port} --reload"
+        f"& '{ai_python}' -m uvicorn app.main:app --host 0.0.0.0 --port {ai_port} --reload --reload-dir app"
     )
     be_cmd = (
         f"$Host.UI.RawUI.WindowTitle = 'ReMarket - NestJS Backend (:{backend_port})'; "
@@ -207,8 +307,8 @@ def main() -> int:
     parser.add_argument(
         "--device",
         type=str,
-        default="edge",
-        help="Thiết bị chạy Flutter: edge, chrome, windows, hoặc device ID (mặc định: edge)",
+        default="auto",
+        help="Thiết bị chạy Flutter: auto (ưu tiên điện thoại Android cắm cáp, nếu không có thì mở edge), edge, chrome, windows, hoặc device ID",
     )
     parser.add_argument(
         "--web-port",
@@ -218,8 +318,10 @@ def main() -> int:
     )
     parser.add_argument(
         "--no-fe",
+        "--backend-only",
+        dest="no_fe",
         action="store_true",
-        help="Chỉ chạy AI Service và NestJS Backend, không bật Flutter",
+        help="Chỉ chạy AI Service và NestJS Backend (để bạn bấm Run Flutter bên Android Studio)",
     )
     parser.add_argument(
         "--windows",
@@ -229,6 +331,18 @@ def main() -> int:
     args = parser.parse_args()
 
     ensure_env_files(backend_port=args.backend_port, ai_port=args.ai_port)
+    setup_adb_usb_reverse(backend_port=args.backend_port)
+    start_adb_auto_reverse_watcher(backend_port=args.backend_port)
+
+    if args.device in ("auto", "android"):
+        android_serials = get_connected_android_devices()
+        if android_serials:
+            args.device = android_serials[0]
+            print(
+                f"{GREEN}[AUTO DEVICE]{RESET} Đã tự động chọn máy thật Android đang cắm cáp: {BOLD}{args.device}{RESET}"
+            )
+        else:
+            args.device = "edge"
 
     print(f"{BOLD}============================================================{RESET}")
     print(f"{BOLD}🚀 REMARKET — KHỞI CHẠY TOÀN HỆ THỐNG (AI + BACKEND + FE){RESET}")
@@ -270,6 +384,8 @@ def main() -> int:
                 "--port",
                 str(args.ai_port),
                 "--reload",
+                "--reload-dir",
+                "app",
             ],
             cwd=str(AI_DIR),
             env=ai_env,

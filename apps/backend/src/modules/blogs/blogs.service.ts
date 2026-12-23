@@ -550,6 +550,29 @@ export class BlogsService {
     const keyPoints = (dto.keyPoints ?? '').trim();
     const prodTitle = (dto.attachedProductTitle ?? '').trim();
 
+    const combinedLower = `${topic} ${keyPoints}`.toLowerCase();
+    const offTopicPatterns = [
+      'ăn gì',
+      'nấu ăn',
+      'công thức nấu',
+      'chơi game gì',
+      'giải phương trình',
+      'giải toán',
+      'tính tích phân',
+      'viết code',
+      'thời tiết',
+      'xổ số',
+      'lô đề',
+      'chứng khoán',
+      'bitcoin',
+      'tư vấn tình cảm',
+    ];
+    if (offTopicPatterns.some((pat) => combinedLower.includes(pat))) {
+      throw new BadRequestException(
+        'ReMarket AI chỉ hỗ trợ viết bài Blog về mua bán đồ cũ, review sản phẩm, góc học tập sinh viên và kinh nghiệm giao dịch an toàn (không hỗ trợ chủ đề ngoài lề).',
+      );
+    }
+
     const categoryLabels: Record<BlogCategory, string> = {
       [BlogCategory.EXPERIENCE]: 'Kinh nghiệm mua bán đồ cũ',
       [BlogCategory.REVIEW]: 'Review thực tế đồ cũ',
@@ -574,13 +597,18 @@ export class BlogsService {
         { message: prompt },
       );
       const aiReply = String(aiRes?.message || aiRes?.reply || '').trim();
-      if (aiReply && aiReply.length > 60 && !aiReply.startsWith('Xin chào!')) {
+      if (
+        aiReply &&
+        aiReply.length > 60 &&
+        !aiReply.startsWith('Xin chào!') &&
+        !aiReply.startsWith('Xin lỗi bạn,')
+      ) {
         return {
           suggestedTitle:
             topic.length >= 12 ? topic : `[${catLabel}] ${topic}`,
           suggestedContent: aiReply,
           suggestedTags: this.buildTagsForDraft(topic, category),
-          aiProvider: String(aiRes?.aiProvider || 'gemini-ai'),
+          aiProvider: String(aiRes?.aiProvider || 'remarket-ai'),
         };
       }
     } catch (err) {

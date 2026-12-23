@@ -879,3 +879,28 @@ async def test_agents_validate_and_repair_malformed_llm_outputs() -> None:
     vp = out_pricing["validated_output"]
     assert vp["quickSellPrice"] <= vp["recommendedPrice"] <= vp["maxFairPrice"]
 
+
+def test_agent4_shopping_assistant_refuses_off_topic_questions(
+    test_env: tuple[TestClient, AgentApplicationService, CheckpointerManager],
+) -> None:
+    """
+    Verify Agent 4 strictly refuses off-topic questions (gaming, food, coding, math, general trivia)
+    and never searches or fabricates products for out-of-scope queries.
+    """
+    client, _, _ = test_env
+    off_topic_queries = [
+        "Hôm nay chơi game gì hay?",
+        "Gợi ý hôm nay ăn gì ngon?",
+        "Viết code python tìm số nguyên tố",
+        "Tại sao bầu trời lại có màu xanh?",
+        "1 + 1 bằng mấy?",
+    ]
+    for q in off_topic_queries:
+        resp = client.post("/ai/chat", json={"message": q})
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["intent"] == "GENERAL_CONVERSATION"
+        assert data["matchedProducts"] == []
+        assert "không trả lời các câu hỏi ngoài lề" in data["message"].lower()
+
+

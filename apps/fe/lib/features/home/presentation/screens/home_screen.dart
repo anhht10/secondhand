@@ -1,8 +1,10 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../../app/router/route_names.dart';
 import '../../../../app/theme/app_colors.dart';
@@ -11,7 +13,11 @@ import '../../../../app/theme/app_typography.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/rm_empty_state.dart';
 import '../../../../core/widgets/rm_error_state.dart';
+import '../../../ai/on_device/on_device_ai_providers.dart';
+import '../../../ai/on_device/visual_search_models.dart';
+import '../../../ai/presentation/providers/ai_providers.dart';
 import '../../../auth/presentation/controllers/auth_controller.dart';
+import '../../../categories/data/models/category_model.dart';
 import '../../../categories/presentation/providers/category_providers.dart';
 import '../../../categories/presentation/widgets/category_selector_bar.dart';
 import '../../../products/presentation/providers/product_providers.dart';
@@ -30,7 +36,14 @@ class HomeScreen extends ConsumerStatefulWidget {
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
+  final ImagePicker _imagePicker = ImagePicker();
   Timer? _debounceTimer;
+
+  bool _isRunningVisualSearch = false;
+  VisualSearchResult? _visualSearchResult;
+  List<VisualSimilarityMatch>? _visualSimilarityMatches;
+  bool _useVisualSimilarityMode = true;
+  String? _visualSearchError;
 
   @override
   void initState() {
@@ -69,8 +82,237 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   void _clearSearch() {
     _debounceTimer?.cancel();
     _searchController.clear();
-    setState(() {});
+    setState(() {
+      _visualSearchResult = null;
+      _visualSimilarityMatches = null;
+      _useVisualSimilarityMode = true;
+      _visualSearchError = null;
+    });
     ref.read(productFeedControllerProvider.notifier).setSearchKeyword('');
+  }
+
+  void _clearVisualSearch() {
+    setState(() {
+      _visualSearchResult = null;
+      _visualSimilarityMatches = null;
+      _useVisualSimilarityMode = true;
+      _visualSearchError = null;
+    });
+    if (_searchController.text.isNotEmpty) {
+      _searchController.clear();
+      ref.read(productFeedControllerProvider.notifier).clearFilters();
+    }
+  }
+
+  Future<void> _showVisualSearchSourceSheet() async {
+    if (_isRunningVisualSearch) return;
+    if (kIsWeb) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Tìm kiếm bằng ảnh On-Device (.tflite) hỗ trợ trên ứng dụng Android/iOS. Trên Web, vui lòng nhập từ khóa.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.lg,
+            0,
+            AppSpacing.lg,
+            AppSpacing.lg,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: AppColors.primaryTintBg,
+                      borderRadius: AppSpacing.borderRadiusMd,
+                    ),
+                    child: const Icon(
+                      Icons.document_scanner_outlined,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Tìm sản phẩm bằng hình ảnh',
+                          style: AppTypography.titleMedium,
+                        ),
+                        Text(
+                          'AI chạy 100% trên thiết bị (.tflite) • Hoạt động cả ngoại tuyến',
+                          style: AppTypography.bodySmall.copyWith(fontSize: 11.5),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.md),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: AppColors.primaryTintBg,
+                  child: Icon(Icons.photo_camera_outlined, color: AppColors.primary),
+                ),
+                title: const Text('Chụp ảnh sản phẩm'),
+                subtitle: const Text('Dùng camera nhận diện đồ vật trực tiếp'),
+                onTap: () => Navigator.of(ctx).pop(ImageSource.camera),
+              ),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: AppColors.primaryTintBg,
+                  child: Icon(Icons.photo_library_outlined, color: AppColors.primary),
+                ),
+                title: const Text('Chọn ảnh từ thư viện'),
+                subtitle: const Text('Nhận diện vật thể từ ảnh có sẵn trong máy'),
+                onTap: () => Navigator.of(ctx).pop(ImageSource.gallery),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (source == null || !mounted) return;
+    await _runVisualSearch(source);
+  }
+
+  Future<void> _runVisualSearch(ImageSource source) async {
+    try {
+      final picked = await _imagePicker.pickImage(
+        source: source,
+        maxWidth: 1024,
+        maxHeight: 1024,
+        imageQuality: 85,
+      );
+      if (picked == null || !mounted) return;
+
+      setState(() {
+        _isRunningVisualSearch = true;
+        _visualSearchError = null;
+      });
+
+      final imageBytes = await picked.readAsBytes();
+      final result = await ref
+          .read(visualSearchServiceProvider)
+          .classifyImage(imageBytes, topK: 3);
+
+      if (!mounted) return;
+
+      if (!result.isSupportedPlatform) {
+        setState(() {
+          _isRunningVisualSearch = false;
+          _visualSearchError = result.unsupportedMessage;
+        });
+        return;
+      }
+
+      List<VisualSimilarityMatch>? similarityMatches;
+      final keywords = result.candidates
+          .map((c) => c.searchKeyword)
+          .toList(growable: false);
+
+      if (result.hasEmbedding) {
+        final remoteRes = await ref
+            .read(aiRepositoryProvider)
+            .matchVisualSimilarity(
+              embedding: result.embedding,
+              keywords: keywords,
+              topK: 12,
+            );
+        if (!mounted) return;
+        remoteRes.when(
+          success: (remoteData, _, _) {
+            if (remoteData.embeddings.isNotEmpty) {
+              unawaited(
+                ref
+                    .read(localPreferencesProvider)
+                    ?.saveCachedProductEmbeddings(remoteData.embeddings),
+              );
+            }
+            if (remoteData.matches.isNotEmpty) {
+              similarityMatches = remoteData.matches;
+            }
+          },
+          failure: (_) {},
+        );
+
+        // Offline / Fallback Cosine Similarity against cached product embeddings
+        if (similarityMatches == null) {
+          final cachedEmbs = ref
+                  .read(localPreferencesProvider)
+                  ?.readCachedProductEmbeddings() ??
+              const <String, List<double>>{};
+          if (cachedEmbs.isNotEmpty) {
+            final localProducts =
+                ref.read(productFeedControllerProvider).items;
+            final localRanked = VisualSimilarityMath.rankLocally(
+              products: localProducts,
+              queryEmbedding: result.embedding,
+              cachedEmbeddings: cachedEmbs,
+              keywords: keywords,
+            );
+            if (localRanked.isNotEmpty) {
+              similarityMatches = localRanked;
+            }
+          }
+        }
+      }
+
+      if (!mounted) return;
+
+      final top = result.topPrediction;
+      setState(() {
+        _isRunningVisualSearch = false;
+        _visualSearchResult = result;
+        _visualSimilarityMatches = similarityMatches;
+        _useVisualSimilarityMode =
+            similarityMatches != null && similarityMatches!.isNotEmpty;
+      });
+
+      if (top != null) {
+        _debounceTimer?.cancel();
+        _searchController.text = top.searchKeyword;
+        if (!_useVisualSimilarityMode) {
+          await ref
+              .read(productFeedControllerProvider.notifier)
+              .setSearchKeyword(top.searchKeyword);
+        }
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isRunningVisualSearch = false;
+        _visualSearchError =
+            'Không thể nhận diện hình ảnh trên thiết bị: $e';
+      });
+    }
+  }
+
+  CategoryModel? _findCategoryBySlug(
+    List<CategoryModel>? categories,
+    String slug,
+  ) {
+    if (categories == null) return null;
+    for (final cat in categories) {
+      if (cat.slug == slug) return cat;
+    }
+    return null;
   }
 
   @override
@@ -186,12 +428,36 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             Icons.search_rounded,
                             color: AppColors.textMuted,
                           ),
-                          suffixIcon: _searchController.text.isNotEmpty
-                              ? IconButton(
+                          suffixIcon: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_searchController.text.isNotEmpty)
+                                IconButton(
+                                  tooltip: 'Xóa từ khóa',
                                   icon: const Icon(Icons.clear_rounded, size: 18),
                                   onPressed: _clearSearch,
-                                )
-                              : null,
+                                ),
+                              IconButton(
+                                key: const Key('visual_search_button'),
+                                tooltip: 'Tìm bằng ảnh (AI trên thiết bị)',
+                                icon: _isRunningVisualSearch
+                                    ? const SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : Icon(
+                                        Icons.photo_camera_outlined,
+                                        color: _visualSearchResult != null
+                                            ? AppColors.primary
+                                            : AppColors.textSecondary,
+                                      ),
+                                onPressed: _showVisualSearchSourceSheet,
+                              ),
+                            ],
+                          ),
                           contentPadding: const EdgeInsets.symmetric(
                             horizontal: AppSpacing.md,
                             vertical: 12,
@@ -248,6 +514,67 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
               ),
             ),
+
+            // 1b. On-Device Visual Search Result Card
+            if (_isRunningVisualSearch)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.lg,
+                    vertical: AppSpacing.xs,
+                  ),
+                  child: Container(
+                    padding: const EdgeInsets.all(AppSpacing.md),
+                    decoration: BoxDecoration(
+                      color: AppColors.primaryTintBg,
+                      borderRadius: AppSpacing.borderRadiusMd,
+                      border: Border.all(color: AppColors.primaryTintBorder),
+                    ),
+                    child: Row(
+                      children: [
+                        const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2.2),
+                        ),
+                        const SizedBox(width: AppSpacing.sm),
+                        Expanded(
+                          child: Text(
+                            'Đang phân tích ảnh bằng mô hình MobileNetV2 trên thiết bị...',
+                            style: AppTypography.bodySmall.copyWith(
+                              color: AppColors.primaryDark,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+
+            if (_visualSearchError != null)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.lg,
+                    vertical: AppSpacing.xs,
+                  ),
+                  child: RmErrorBanner(
+                    message: _visualSearchError!,
+                    onDismiss: () => setState(() => _visualSearchError = null),
+                  ),
+                ),
+              ),
+
+            if (_visualSearchResult != null &&
+                _visualSearchResult!.topPrediction != null)
+              SliverToBoxAdapter(
+                child: _buildVisualSearchResultCard(
+                  result: _visualSearchResult!,
+                  categories: categoriesAsync.valueOrNull,
+                ),
+              ),
 
             // 2. Offline Cached Mode Warning Banner (`08 - Offline Cached Mode`)
             if (feedState.isFromOfflineCache)
@@ -395,7 +722,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'Trợ lý Mua sắm Gemini AI',
+                                  'Trợ lý Mua sắm ReMarket AI',
                                   style: AppTypography.titleMedium.copyWith(
                                     color: Colors.white,
                                   ),
@@ -456,17 +783,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   children: [
                     Expanded(
                       child: Text(
-                        feedState.query.hasActiveFilters
-                            ? 'Kết quả lọc (${feedState.meta?.total ?? feedState.items.length} sản phẩm)'
-                            : 'Tin đăng mới nhất (${feedState.meta?.total ?? feedState.items.length})',
+                        (_visualSimilarityMatches != null &&
+                                _useVisualSimilarityMode)
+                            ? 'Ảnh tương đồng nhất (${_visualSimilarityMatches!.length} sản phẩm)'
+                            : (feedState.query.hasActiveFilters
+                                ? 'Kết quả lọc (${feedState.meta?.total ?? feedState.items.length} sản phẩm)'
+                                : 'Tin đăng mới nhất (${feedState.meta?.total ?? feedState.items.length})'),
                         style: AppTypography.titleMedium,
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    if (feedState.query.hasActiveFilters)
+                    if (feedState.query.hasActiveFilters ||
+                        _visualSearchResult != null)
                       TextButton.icon(
                         onPressed: () {
                           _searchController.clear();
+                          setState(() {
+                            _visualSearchResult = null;
+                            _visualSimilarityMatches = null;
+                            _useVisualSimilarityMode = true;
+                            _visualSearchError = null;
+                          });
                           ref
                               .read(productFeedControllerProvider.notifier)
                               .clearFilters();
@@ -480,7 +817,37 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
 
             // 7. Product Grid / Loading Skeletons / Empty / Error States
-            if (feedState.isLoading && feedState.items.isEmpty)
+            if (_visualSimilarityMatches != null && _useVisualSimilarityMode)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.lg,
+                  0,
+                  AppSpacing.lg,
+                  AppSpacing.xl,
+                ),
+                sliver: SliverGrid(
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 220,
+                    mainAxisSpacing: AppSpacing.md,
+                    crossAxisSpacing: AppSpacing.md,
+                    childAspectRatio: 0.68,
+                  ),
+                  delegate: SliverChildBuilderDelegate(
+                    (context, index) {
+                      final match = _visualSimilarityMatches![index];
+                      return ProductCard(
+                        product: match.product,
+                        visualSimilarity: match.similarity,
+                        onTap: () => context.push(
+                          RouteNames.productDetail(match.product.id),
+                        ),
+                      );
+                    },
+                    childCount: _visualSimilarityMatches!.length,
+                  ),
+                ),
+              )
+            else if (feedState.isLoading && feedState.items.isEmpty)
               SliverPadding(
                 padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
                 sliver: SliverGrid(
@@ -519,6 +886,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   onAction: () {
                     if (feedState.query.hasActiveFilters) {
                       _searchController.clear();
+                      setState(() {
+                        _visualSearchResult = null;
+                        _visualSearchError = null;
+                      });
                       ref
                           .read(productFeedControllerProvider.notifier)
                           .clearFilters();
@@ -572,6 +943,179 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ),
                 ),
               ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVisualSearchResultCard({
+    required VisualSearchResult result,
+    required List<CategoryModel>? categories,
+  }) {
+    final top = result.topPrediction!;
+    final matchedCategory = _findCategoryBySlug(categories, top.categorySlug);
+    final currentKeyword = _searchController.text.trim();
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.lg,
+        vertical: AppSpacing.xs,
+      ),
+      child: Container(
+        padding: const EdgeInsets.all(AppSpacing.md),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: AppSpacing.borderRadiusMd,
+          border: Border.all(color: AppColors.primaryTintBorderStrong),
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.primary.withValues(alpha: 0.06),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (result.imageBytes != null) ...[
+                  ClipRRect(
+                    borderRadius: AppSpacing.borderRadiusSm,
+                    child: Image.memory(
+                      result.imageBytes!,
+                      width: 54,
+                      height: 54,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.primaryTintBg,
+                              borderRadius: AppSpacing.borderRadiusSm,
+                            ),
+                            child: Text(
+                              'Visual Search On-Device • ${result.inferenceTimeMs} ms',
+                              style: AppTypography.bodySmall.copyWith(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.primaryDark,
+                              ),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.successBg,
+                              borderRadius: AppSpacing.borderRadiusSm,
+                            ),
+                            child: Text(
+                              '${top.confidencePercent}% tự tin',
+                              style: AppTypography.bodySmall.copyWith(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.successText,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        top.displayNameVi,
+                        style: AppTypography.titleMedium.copyWith(fontSize: 14.5),
+                      ),
+                      Text(
+                        'Nhãn mô hình: ${top.rawLabel} • Danh mục: ${top.categoryLabelVi}',
+                        style: AppTypography.bodySmall.copyWith(fontSize: 11.5),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Đóng kết quả nhận diện ảnh',
+                  onPressed: _clearVisualSearch,
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                if (_visualSimilarityMatches != null &&
+                    _visualSimilarityMatches!.isNotEmpty)
+                  ChoiceChip(
+                    avatar: const Icon(Icons.hub_outlined, size: 14),
+                    label: Text(
+                      'Ảnh giống nhất (${_visualSimilarityMatches!.length})',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                    selected: _useVisualSimilarityMode,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) {
+                      setState(() => _useVisualSimilarityMode = true);
+                    },
+                  ),
+                for (final candidate in result.candidates)
+                  ChoiceChip(
+                    label: Text(
+                      '${candidate.searchKeyword} (${candidate.confidencePercent}%)',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                    selected: !_useVisualSimilarityMode &&
+                        currentKeyword == candidate.searchKeyword,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) {
+                      _debounceTimer?.cancel();
+                      _searchController.text = candidate.searchKeyword;
+                      setState(() => _useVisualSimilarityMode = false);
+                      ref
+                          .read(productFeedControllerProvider.notifier)
+                          .setSearchKeyword(candidate.searchKeyword);
+                    },
+                  ),
+                if (matchedCategory != null)
+                  ActionChip(
+                    avatar: const Icon(Icons.category_outlined, size: 14),
+                    label: Text(
+                      'Lọc ${matchedCategory.name}',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () {
+                      setState(() => _useVisualSimilarityMode = false);
+                      ref
+                          .read(productFeedControllerProvider.notifier)
+                          .selectCategory(matchedCategory.id);
+                    },
+                  ),
+              ],
+            ),
           ],
         ),
       ),

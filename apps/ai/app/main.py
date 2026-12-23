@@ -18,6 +18,7 @@ from app.agents.registry import get_graph_registry
 from app.api.routes.agents import router as agents_router
 from app.api.routes.health import router as health_router
 from app.api.routes.test_chat import router as test_chat_router
+from app.api.routes.visual_search import router as visual_search_router
 from app.core.auth_context import auth_context_scope, extract_auth_context_from_headers
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
@@ -113,6 +114,7 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
     application.include_router(health_router)
     application.include_router(test_chat_router)
     application.include_router(agents_router)
+    application.include_router(visual_search_router)
 
     return application
 
