@@ -36,6 +36,7 @@ import {
   EstimatedPriceResponseDto,
   GenerateListingDto,
   GeneratedListingResponseDto,
+  VisualSearchDto,
 } from './dto/ai.dto';
 
 @ApiTags('AI Assistant (Gemini 3.8 Flash + LangGraph)')
@@ -259,6 +260,28 @@ export class AiController {
   ) {
     return this.aiService.deleteConversation(
       conversationId,
+      this.buildRequestContext(user, req),
+    );
+  }
+
+  @Post('visual-search')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Hybrid Visual Similarity Search: match an on-device 1280-D MobileNetV2 embedding against active product thumbnails',
+  })
+  @ApiBody({ type: VisualSearchDto })
+  @ApiResponse({
+    status: 200,
+    description: 'Ranked visually similar products and cached product embeddings',
+  })
+  async visualSearch(
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: Request,
+    @Body() dto: VisualSearchDto,
+  ) {
+    return this.aiService.visualSearch(
+      dto,
       this.buildRequestContext(user, req),
     );
   }

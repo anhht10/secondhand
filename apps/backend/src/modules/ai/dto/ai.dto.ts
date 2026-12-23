@@ -2,11 +2,14 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
   IsArray,
   IsBoolean,
+  IsInt,
   IsNumber,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
   Min,
   MinLength,
@@ -629,5 +632,47 @@ export class AiDeleteConversationResponseDto {
 
   @ApiProperty({ example: true })
   deleted!: boolean;
+}
+
+export class VisualSearchDto {
+  @ApiProperty({
+    type: [Number],
+    description:
+      '1280-D L2-normalized MobileNetV2 image embedding computed on-device via visual_search.tflite',
+  })
+  @IsArray()
+  @ArrayMinSize(1280)
+  @ArrayMaxSize(1280)
+  @Type(() => Number)
+  @IsNumber({}, { each: true })
+  embedding!: number[];
+
+  @ApiPropertyOptional({
+    type: [String],
+    example: ['bàn phím', 'laptop'],
+    description: 'Optional Vietnamese keywords from on-device Top-K ImageNet labels',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5)
+  @IsString({ each: true })
+  @MaxLength(60, { each: true })
+  keywords?: string[];
+
+  @ApiPropertyOptional({ example: 12, default: 12 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(30)
+  topK?: number;
+
+  @ApiPropertyOptional({ example: 0.15, default: 0.15 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @Max(1)
+  minSimilarity?: number;
 }
 

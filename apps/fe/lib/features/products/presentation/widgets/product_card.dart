@@ -17,11 +17,13 @@ class ProductCard extends ConsumerWidget {
     required this.product,
     required this.onTap,
     this.showWishlistButton = true,
+    this.visualSimilarity,
   });
 
   final ProductModel product;
   final VoidCallback onTap;
   final bool showWishlistButton;
+  final double? visualSimilarity;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -76,6 +78,13 @@ class ProductCard extends ConsumerWidget {
                                 AppColors.textPrimary.withValues(alpha: 0.78),
                             textColor: Colors.white,
                           ),
+                          if (visualSimilarity != null && visualSimilarity! > 0)
+                            _BadgePill(
+                              label:
+                                  'Giống ảnh ${(visualSimilarity! * 100).clamp(0, 100).round()}%',
+                              backgroundColor: AppColors.primary,
+                              textColor: Colors.white,
+                            ),
                           if (product.status != ProductStatus.active)
                             _BadgePill(
                               label: product.status.labelVi,
