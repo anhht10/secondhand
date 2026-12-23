@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "inputSize": 224,
+  "classes": [
+    "clean",
+    "cracked",
+    "scratch",
+    "stain_oil"
+  ],
+  "validationAccuracy": 0.9909,
+  "datasets": [
+    "vaish59/mobile-defect-detection (PKU-Market-Phone)",
+    "datacluster-labs/Cracked-Screen-Image-Dataset",
+    "ReMarket Clean Device Surfaces"
+  ]
+}
